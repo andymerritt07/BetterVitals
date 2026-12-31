@@ -4,9 +4,11 @@ A native macOS monitor for Wi-Fi, GlobalProtect, network paths, CPU, memory and 
 
 ## Install
 
-1. Download `BetterVitals-1.0.dmg` from the [latest release](https://github.com/andymerritt07/BetterVitals/releases/latest).
+1. Download `BetterVitals-1.1.dmg` from the [latest release](https://github.com/andymerritt07/BetterVitals/releases/latest).
 2. Open it and drag BetterVitals to Applications.
 3. Open BetterVitals. The app is not notarized by Apple, so macOS blocks it the first time. Go to System Settings > Privacy & Security, scroll down, and click **Open Anyway**.
+
+The Wi-Fi screen asks for Location access the first time you open it. Allow it to see network names. macOS asks again after each update, because the app is not signed with a developer certificate.
 
 It runs on Apple silicon and Intel Macs. Managed Macs may not allow step 3.
 
@@ -35,6 +37,7 @@ BetterVitals never asks for an administrator password and never changes VPN or n
 ## What macOS does not expose
 
 - **Wi-Fi receive rate, spatial streams, guard interval:** need root, so shown as "Not exposed". The MCS index comes from System Information and takes about 15 seconds to appear.
+- **Channel use:** macOS does not measure it. BetterVitals shows what access points publish about themselves, and non-Wi-Fi interference is not visible.
 - **Other users' processes:** disk I/O is "Restricted", and memory is resident size, shown in grey.
 - **Temperatures:** there is no public API, so only the thermal state is shown.
 - **GlobalProtect:** state comes from the system's network configuration and the client's readable logs. Tested with client 6.2.8.

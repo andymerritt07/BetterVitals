@@ -29,6 +29,11 @@ public struct ScannedNetwork: Sendable, Identifiable, Equatable {
     public var band: String
     public var width: String
     public var security: String
+    public var phy = "—"
+    public var beacon = BeaconInfo()
+    public var streams: Int { beacon.streams ?? 0 }
+    public var utilization: Double { beacon.utilization ?? -1 }
+    public var clients: Int { beacon.clients ?? -1 }
 }
 
 public enum WiFi {
@@ -62,7 +67,8 @@ public enum WiFi {
                     c.resume(returning: .success(found.enumerated().map { n, w in
                         ScannedNetwork(id: n, ssid: w.ssid, bssid: w.bssid, rssi: w.rssiValue,
                                        channel: w.wlanChannel?.channelNumber ?? 0, band: band(w.wlanChannel),
-                                       width: width(w.wlanChannel), security: security(of: w))
+                                       width: width(w.wlanChannel), security: security(of: w), phy: generation(w),
+                                       beacon: w.informationElementData.map { BeaconInfo(elements: [UInt8]($0)) } ?? BeaconInfo())
                     }))
                 } catch { c.resume(returning: .failure(.init(description: error.localizedDescription))) }
             }
@@ -91,6 +97,13 @@ public enum WiFi {
         case .width20MHz: "20 MHz"; case .width40MHz: "40 MHz"; case .width80MHz: "80 MHz"; case .width160MHz: "160 MHz"
         default: "—"
         }
+    }
+
+    static func generation(_ n: CWNetwork) -> String {
+        for (raw, name) in [(7, "Wi-Fi 7"), (6, "Wi-Fi 6"), (5, "Wi-Fi 5"), (4, "Wi-Fi 4")] {
+            if let m = CWPHYMode(rawValue: raw), n.supportsPHYMode(m) { return name }
+        }
+        return "Older"
     }
 
     static func phy(_ raw: Int) -> String {

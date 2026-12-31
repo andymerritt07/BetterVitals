@@ -73,6 +73,11 @@ enum Report {
             ("Disk", m.physicalDisk.map { "\($0.model), read \(Fmt.rate($0.readRate)), write \(Fmt.rate($0.writeRate)), \($0.errors) errors" }), ("Disk space", m.volumes.first { $0.path == "/" }.map { "\(Fmt.disk($0.available)) of \(Fmt.disk($0.total)) available" })])
         section("Wi-Fi", [("SSID", w?.ssid ?? (m.needsLocation ? "Restricted: Location permission not granted" : nil)), ("BSSID", w?.bssid ?? (m.needsLocation ? "Restricted: Location permission not granted" : nil)), ("RSSI / noise / SNR", w.map { "\($0.rssi) / \($0.noise) dBm / \($0.snr.map { "\($0) dB" } ?? "—")" }),
             ("Channel", w.map { "\($0.channel), \($0.band), \($0.width)" }), ("PHY", w?.phy), ("Security", w?.security), ("Transmit rate", w.map { "\(Int($0.txRate)) Mbps" })])
+        if w?.associated == true { section("Wi-Fi checks", m.wifiFindings.map { ($0.title, "\($0.state == .noData ? "" : $0.state.title + ": ")\($0.value). \($0.detail)") }) }
+        if !m.networks.isEmpty {
+            t += "\n## Nearby networks\n\n| SSID | BSSID | RSSI | Channel | Band | Width | Standard | Security |\n|---|---|---|---|---|---|---|---|\n"
+            t += m.networks.map { "| \(($0.ssid ?? "—").replacingOccurrences(of: "|", with: "\\|")) | \($0.bssid ?? "—") | \($0.rssi) dBm | \($0.channel) | \($0.band) | \($0.width) | \($0.phy) | \($0.security) |" }.joined(separator: "\n") + "\n"
+        }
         section("GlobalProtect", [("Client", v.clientVersion ?? "Not installed"), ("Connected", v.connected ? "Yes" : "No"), ("Portal", v.portal), ("Gateway", m.session.gateway), ("Tunnel", v.tunnelInterface), ("Assigned IP", v.assignedIP), ("Connected at", m.session.connectedAt.map(iso)), ("DNS", v.dnsServers.joined(separator: ", "))])
         section("Connectivity", m.prefs.targets.filter(\.enabled).map { x in
             let s = m.stats(x, window: min(3600, hours * 3600))

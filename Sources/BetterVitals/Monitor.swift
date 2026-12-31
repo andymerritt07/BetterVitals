@@ -43,6 +43,7 @@ struct LookupRecord: Identifiable { let id: Int; let date: Date; let result: DNS
     private(set) var eventRevision = 0
     private(set) var networks: [ScannedNetwork] = []
     private(set) var scanDate: Date?
+    @ObservationIgnored private var rescan = false
     private(set) var scanError: String?
     private(set) var isScanning = false
     /// Right edge of live charts. Stands still while monitoring is paused.
@@ -98,7 +99,13 @@ struct LookupRecord: Identifiable { let id: Int; let date: Date; let result: DNS
 
     func start() {
         config = ConfigStore { [weak self] in Task { @MainActor in self?.scheduleConfigRefresh() } }
-        location.onChange = { [weak self] s in self?.locationStatus = s }
+        location.onChange = { [weak self] s in
+            guard let self else { return }
+            let had = locationStatus == .authorizedAlways
+            locationStatus = s
+            // A scan taken before access was granted has no names, so replace it.
+            if !had, s == .authorizedAlways, scanDate != nil || isScanning { rescan = true; Task { await self.scan() } }
+        }
         locationStatus = location.status
         wifiEvents.onRoam = { [weak self] in self?.hiddenRoam() }
         wifiEvents.start()
@@ -379,6 +386,15 @@ struct LookupRecord: Identifiable { let id: Int; let date: Date; let result: DNS
     }
 
     func requestLocation() { location.request() }
+    /// Asks once, the first time a screen needs network names. macOS remembers the answer.
+    func requestLocationIfUndecided() { if locationStatus == .notDetermined { location.request() } }
+
+    var wifiFindings: [WiFiFinding] {
+        guard let w = wifi.value else { return [] }
+        let gateway = prefs.targets.first { $0.role == .gateway && $0.enabled }.map { stats($0, window: 900) } ?? ProbeStats([])
+        return WiFiDiagnosis.run(.init(link: w, networks: networks, gateway: gateway, rates: buffer("wifi.tx").window(clock - 900, clock).filter { !$0.isLost }.map(\.v),
+                                       roams: recentEvents.count { $0.kind == .wifiRoam && $0.date > .now.addingTimeInterval(-86400) }, lowSignal: prefs.rssiLow))
+    }
 
     func refreshMCS() async {
         guard let w = wifi.value, w.associated else { return }
@@ -390,10 +406,13 @@ struct LookupRecord: Identifiable { let id: Int; let date: Date; let result: DNS
         guard !isScanning else { return }
         isScanning = true
         defer { isScanning = false }
-        switch await WiFi.scan() {
-        case .success(let n): networks = n; scanDate = .now; scanError = nil
-        case .failure(let e): scanError = e.description
-        }
+        repeat {
+            rescan = false
+            switch await WiFi.scan() {
+            case .success(let n): networks = ChannelAnalysis.tidy(n, link: wifi.value); scanDate = .now; scanError = nil
+            case .failure(let e): scanError = e.description
+            }
+        } while rescan
     }
 
     // MARK: Interfaces

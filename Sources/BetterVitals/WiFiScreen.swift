@@ -24,6 +24,8 @@ extension Monitor {
 struct WiFiScreen: View {
     var scope: ChartScope
     @Environment(Monitor.self) private var monitor
+    @AppStorage("wifi.tab") private var tab = 0
+    @State private var bandChoice: String?
     @State private var sort = [KeyPathComparator(\ScannedNetwork.rssi, order: .reverse)]
 
     var body: some View {
@@ -43,40 +45,78 @@ struct WiFiScreen: View {
                               scope: scope, domain: -100 ... -20, height: 150, format: { "\(Int($0.rounded())) dBm" }, reference: (m.prefs.rssiLow, "\(Int(m.prefs.rssiLow)) dBm low-signal limit"), showsTime: false)
                     TimeChart(series: [.init(key: "wifi.tx", name: "Transmit rate", color: Theme.cyan)], scope: scope, minimumTop: 100, height: 52, format: { "\(Int($0.rounded())) Mbps" })
                         .padding(.top, 6)
-                    HStack(alignment: .top, spacing: 0) {
-                        scanTable
-                        ChannelChart(networks: m.networks, current: on ? w?.channel : nil).frame(width: 300).padding(.leading, 18)
+                    HStack(spacing: 10) {
+                        Picker("", selection: $tab) { Text("Diagnostics").tag(0); Text("Channels").tag(1); Text("Nearby networks").tag(2) }
+                            .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        if tab == 1 {
+                            Picker("Band", selection: Binding(get: { band }, set: { bandChoice = $0 })) { ForEach(["2.4 GHz", "5 GHz", "6 GHz"], id: \.self) { Text($0) } }.fixedSize()
+                        }
+                        Spacer()
+                        if let e = m.scanError { Note(text: "Scan failed: \(e)", symbol: "exclamationmark.triangle") }
+                        else if let d = m.scanDate { Text("\(m.networks.count) networks, scanned \(Fmt.stamp(d))").font(Theme.small).foregroundStyle(Theme.text3).lineLimit(1) }
+                        Button(m.isScanning ? "Scanning…" : "Scan now") { Task { await m.scan() } }.disabled(m.isScanning)
                     }
-                    .frame(maxHeight: .infinity)
+                    .controlSize(.small).frame(height: 40)
+                    Group {
+                        switch tab {
+                        case 0: findings
+                        case 1: ChannelView(networks: m.networks, link: w, band: band, scanning: m.isScanning)
+                        default: scanTable
+                        }
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
                 .padding(.horizontal, 20)
                 association(w)
             }
         }
         .loadsHistory(["wifi.rssi", "wifi.noise", "wifi.tx"], scope)
-        .task { await m.refreshMCS() }
+        .task { m.requestLocationIfUndecided(); await m.refreshMCS() }
         .task { if m.networks.isEmpty { await m.scan() } }
+    }
+
+    private var band: String { bandChoice ?? monitor.wifi.value.flatMap { $0.associated ? $0.band : nil } ?? "5 GHz" }
+
+    private var findings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(monitor.wifiFindings) { f in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Dot(color: f.state == .noData ? Theme.text3 : f.state.color)
+                        Text(f.title).frame(width: 128, alignment: .leading)
+                        Text(f.value).frame(width: 176, alignment: .leading).foregroundStyle(f.state == .degraded || f.state == .failed ? f.state.color : Theme.text)
+                        Text(f.detail).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .font(Theme.num).padding(.vertical, 6)
+                    .accessibilityElement(children: .combine).accessibilityValue(f.state.title)
+                    Divider().overlay(Theme.line)
+                }
+                Note(text: "Values are measured. Causes are inferred from them. Delay and rate cover the last 15 minutes.").padding(.vertical, 10)
+                Button("Open Apple Wireless Diagnostics") { NSWorkspace.shared.open(URL(filePath: "/System/Library/CoreServices/Applications/Wireless Diagnostics.app")) }.controlSize(.small).padding(.bottom, 14)
+            }
+        }
     }
 
     private var scanTable: some View {
         let m = monitor
-        return Block("Nearby networks", note: m.scanDate.map { "\(m.networks.count) radios · scanned \(Fmt.stamp($0))" }) {
-            Button(m.isScanning ? "Scanning…" : "Scan now") { Task { await m.scan() } }.controlSize(.small).disabled(m.isScanning)
-        } content: {
-            if let e = m.scanError { Note(text: "Scan failed: \(e)", symbol: "exclamationmark.triangle") }
-            Table(m.networks.sorted(using: sort), sortOrder: $sort) {
-                TableColumn("SSID") { n in
-                    if let s = n.ssid { Text(s.orDash) } else { Text(m.needsLocation ? "Restricted" : "Hidden network").foregroundStyle(Theme.text3) }
-                }
-                TableColumn("BSSID") { n in Text(n.bssid.map(m.shown) ?? (m.needsLocation ? "Restricted" : "—")).foregroundStyle(n.bssid == nil ? Theme.text3 : Theme.text) }
-                TableColumn("RSSI", value: \.rssi) { Text("\($0.rssi) dBm") }.width(64)
-                TableColumn("Channel", value: \.channel) { Text("\($0.channel)") }.width(54)
-                TableColumn("Band", value: \.band).width(56)
-                TableColumn("Width", value: \.width).width(56)
-                TableColumn("Security", value: \.security)
-            }
-            .dataTable()
+        let noNames = m.networks.allSatisfy { $0.ssid == nil }
+        return Table(m.networks.sorted(using: sort), sortOrder: $sort) {
+            TableColumn("SSID") { n in
+                if let s = n.ssid, !s.isEmpty { HStack(spacing: 5) { Text(s); if n.bssid != nil, n.bssid == m.wifi.value?.bssid { Text("connected").font(Theme.small).foregroundStyle(Theme.cyan) } } }
+                else { Text(m.needsLocation ? "Restricted" : noNames ? "Name withheld by macOS" : "Hidden network").foregroundStyle(Theme.text3) }
+            }.width(min: 110, ideal: 170)
+            TableColumn("BSSID") { n in Text(n.bssid.map(m.shown) ?? (m.needsLocation ? "Restricted" : "—")).foregroundStyle(n.bssid == nil ? Theme.text3 : Theme.text) }.width(min: 80, ideal: 118)
+            TableColumn("RSSI", value: \.rssi) { Text("\($0.rssi) dBm") }.width(60)
+            TableColumn("Channel", value: \.channel) { Text("\($0.channel)") }.width(54)
+            TableColumn("Band", value: \.band).width(52)
+            TableColumn("Width", value: \.width).width(54)
+            TableColumn("Standard", value: \.phy).width(58)
+            TableColumn("Airtime", value: \.utilization) { n in Text(n.beacon.utilization.map { "\(Int($0.rounded()))%" } ?? "—").foregroundStyle(n.beacon.utilization == nil ? Theme.text3 : Theme.text) }.width(50)
+            TableColumn("Clients", value: \.clients) { n in Text(n.beacon.clients.map(String.init) ?? "—").foregroundStyle(n.beacon.clients == nil ? Theme.text3 : Theme.text) }.width(46)
+            TableColumn("Security", value: \.security)
         }
+        .dataTable()
     }
 
     private func association(_ w: WiFiSnapshot?) -> some View {
@@ -120,31 +160,80 @@ struct WiFiScreen: View {
     private var rule: some View { Divider().overlay(Theme.line).padding(.vertical, 7) }
 }
 
-/// Radios seen per channel. The current channel is highlighted.
-struct ChannelChart: View {
-    var networks: [ScannedNetwork], current: Int?
+/// Every access point heard on one band, drawn over the channels it occupies, with a comparison of the channel choices.
+struct ChannelView: View {
+    var networks: [ScannedNetwork], link: WiFiSnapshot?, band: String, scanning: Bool
+    private struct Shape { var span: ClosedRange<Double>, rssi: Int, name: String, mine: Bool }
+
+    private var shapes: [Shape] {
+        Dictionary(grouping: networks.filter { $0.band == band }, by: \.radio).values.map { g in
+            let top = g.max { $0.rssi < $1.rssi }!, own = g.first { $0.bssid != nil && $0.bssid == link?.bssid }
+            let names = Set(g.compactMap(\.ssid).filter { !$0.isEmpty }), lead = own?.ssid ?? names.sorted().first ?? "Hidden"
+            return Shape(span: g.map(\.span).max { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }!, rssi: top.rssi, name: lead + (names.count > 1 ? " +\(names.count - 1)" : ""), mine: own != nil)
+        }.sorted { $0.mine != $1.mine ? !$0.mine : $0.rssi > $1.rssi }
+    }
+    private var domain: ClosedRange<Double> { band == "2.4 GHz" ? -2...16 : band == "5 GHz" ? 32...181 : -3...237 }
+    private var ticks: [Int] { band == "2.4 GHz" ? Array(1...13) : band == "5 GHz" ? Array(stride(from: 36, through: 64, by: 4)) + Array(stride(from: 100, through: 144, by: 4)) + Array(stride(from: 149, through: 177, by: 4)) : Array(stride(from: 1, through: 233, by: 16)) }
+
     var body: some View {
-        let bands = ["2.4 GHz", "5 GHz", "6 GHz"].compactMap { b -> (String, [(Int, Int)])? in
-            let c = Dictionary(grouping: networks.filter { $0.band == b }, by: \.channel).mapValues(\.count).sorted { $0.key < $1.key }
-            return c.isEmpty ? nil : (b, c.map { ($0.key, $0.value) })
-        }
-        let top = max(1, bands.flatMap { $0.1.map(\.1) }.max() ?? 1)
-        Block("Radios by channel", note: "From the last scan") {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(bands, id: \.0) { b in
-                        Text(b.0).font(Theme.small).foregroundStyle(Theme.text3).padding(.top, 4)
-                        ForEach(b.1, id: \.0) { ch, n in
-                            HStack(spacing: 8) {
-                                Text("\(ch)").frame(width: 30, alignment: .trailing).foregroundStyle(ch == current ? Theme.text : Theme.text2)
-                                GeometryReader { g in Rectangle().fill(ch == current ? Theme.cyan : Theme.blue.opacity(0.55)).frame(width: max(2, g.size.width * Double(n) / Double(top))) }.frame(height: 9)
-                                Text("\(n)").frame(width: 20, alignment: .leading)
-                            }
-                            .font(Theme.smallNum).frame(height: 15)
-                            .accessibilityElement(children: .ignore).accessibilityLabel("Channel \(ch): \(n) radios")
-                        }
+        let width = link.flatMap { $0.associated && $0.band == band ? ChannelPlan.megahertz($0.width) : nil } ?? (band == "2.4 GHz" ? 20 : 80)
+        let loads = ChannelAnalysis.loads(networks, band: band, width: width, current: link), best = ChannelAnalysis.quieter(loads)
+        let s = shapes
+        VStack(alignment: .leading, spacing: 10) {
+            Canvas { g, size in draw(s, &g, size) }
+                .frame(minHeight: 130, maxHeight: 230)
+                .overlay { if s.isEmpty { Text(scanning ? "Scanning…" : "Nothing heard on \(band)").font(Theme.body).foregroundStyle(Theme.text3) } }
+                .accessibilityLabel("Access points by channel on \(band)").accessibilityValue(s.map { "\($0.name) \($0.rssi) dBm" }.joined(separator: ", "))
+            Table(loads) {
+                TableColumn("Channels") { Text($0.label) }.width(80)
+                TableColumn("Other access points") { Text("\($0.radios)") }.width(118)
+                TableColumn("Strongest") { Text($0.strongest.map { "\($0) dBm" } ?? "—") }.width(70)
+                TableColumn("Airtime in use") { Text($0.utilization.map { "\(Int($0.rounded()))%" } ?? "Not reported").foregroundStyle($0.utilization == nil ? Theme.text3 : Theme.text) }.width(90)
+                TableColumn("Notes") { l in
+                    HStack(spacing: 10) {
+                        if l.isCurrent { Text("In use").foregroundStyle(Theme.cyan) }
+                        if l == best { Text("Quieter from here").foregroundStyle(Theme.ok) }
+                        if l.isDFS { Text("Shared with radar (DFS)").foregroundStyle(Theme.text3) }
                     }
                 }
+            }
+            .dataTable()
+            Note(text: "Compares \(width) MHz choices by what this Mac heard in the last scan. Access points are estimated by grouping similar BSSIDs. Non-Wi-Fi interference is not visible.").padding(.bottom, 10)
+        }
+    }
+
+    private func draw(_ shapes: [Shape], _ g: inout GraphicsContext, _ size: CGSize) {
+        let left = 58.0, bottom = size.height - 18, top = 6.0
+        let x = { (c: Double) in left + (c - domain.lowerBound) / (domain.upperBound - domain.lowerBound) * (size.width - left) }
+        let y = { (r: Double) in top + (-20 - max(-100, min(-20, r))) / 80 * (bottom - top) }
+        for r in stride(from: -100.0, through: -20, by: 20) {
+            g.stroke(Path { $0.move(to: .init(x: left, y: y(r))); $0.addLine(to: .init(x: size.width, y: y(r))) }, with: .color(Theme.grid), lineWidth: 1)
+            g.draw(Text("\(Int(r)) dBm").font(Theme.smallNum).foregroundStyle(Theme.text3), at: .init(x: left - 8, y: max(8, y(r))), anchor: .trailing)
+        }
+        // The channel in use is always labelled; the rest are skipped where they would collide.
+        let now = link?.band == band ? link?.channel : nil
+        var taken: [Double] = []
+        for t in ticks.filter({ $0 == now }) + ticks.filter({ $0 != now }) where !taken.contains(where: { abs($0 - x(Double(t))) < 25 }) {
+            taken.append(x(Double(t)))
+            g.draw(Text("\(t)").font(Theme.smallNum).foregroundStyle(t == now ? Theme.cyan : Theme.text3), at: .init(x: x(Double(t)), y: size.height - 7))
+        }
+        var used: [CGRect] = []
+        let palette = [Theme.blue, Theme.violet, Theme.slate]
+        for (n, s) in shapes.enumerated() {
+            let a = x(s.span.lowerBound), b = x(s.span.upperBound), h = y(Double(s.rssi)), e = min(6, (b - a) * 0.15), c = s.mine ? Theme.cyan : palette[n % palette.count]
+            let p = Path { p in
+                p.move(to: .init(x: a, y: bottom)); p.addLine(to: .init(x: a + e, y: h)); p.addLine(to: .init(x: b - e, y: h)); p.addLine(to: .init(x: b, y: bottom))
+            }
+            g.fill(p, with: .color(c.opacity(s.mine ? 0.22 : 0.08))); g.stroke(p, with: .color(c.opacity(s.mine ? 1 : 0.75)), lineWidth: s.mine ? 2 : 1)
+        }
+        // The connected access point is last in drawing order but gets the first choice of label position.
+        for s in shapes.reversed() {
+            let t = g.resolve(Text(s.name).font(Theme.small).foregroundStyle(s.mine ? Theme.cyan : Theme.text2)), z = t.measure(in: size)
+            let mid = min(max((x(s.span.lowerBound) + x(s.span.upperBound)) / 2, left + z.width / 2), size.width - z.width / 2), h = y(Double(s.rssi))
+            for dy in [-8.0, 9, 23, 37] {
+                let r = CGRect(x: mid - z.width / 2, y: h + dy - z.height / 2, width: z.width, height: z.height)
+                if r.minY < 0 || r.maxY > bottom || used.contains(where: { $0.intersects(r) }) { continue }
+                g.draw(t, in: r); used.append(r); break
             }
         }
     }

@@ -240,3 +240,70 @@ private func tempStore() throws -> Store {
         }
     }
 }
+
+@Suite struct WiFiChecks {
+    private func net(_ id: Int, _ ssid: String, _ bssid: String, _ rssi: Int, _ ch: Int, _ band: String = "5 GHz", _ width: String = "80 MHz") -> ScannedNetwork {
+        .init(id: id, ssid: ssid, bssid: bssid, rssi: rssi, channel: ch, band: band, width: width, security: "WPA2 Personal")
+    }
+    private func link(_ rssi: Int = -45, ch: Int = 44, band: String = "5 GHz") -> WiFiSnapshot {
+        .init(interface: "en0", powerOn: true, associated: true, ssid: "Home", bssid: "02:00:00:00:10:01", rssi: rssi, noise: -92, txRate: 1200,
+              channel: ch, band: band, width: "80 MHz", phy: "", security: "WPA2 Personal", country: "US")
+    }
+
+    @Test func beacon() {
+        var he = [UInt8](repeating: 0, count: 22); he[0] = 35; he[18] = 0xFA; he[19] = 0xFF
+        let b = BeaconInfo(elements: [0, 2, 65, 66, 11, 5, 7, 0, 128, 0, 0, 54, 3, 0, 0, 0, 61, 2, 6, 3, 70, 1, 2, 127, 3, 0, 0, 8, 255, 22] + he)
+        #expect(b.clients == 7 && Int(b.utilization!) == 50 && b.streams == 2 && b.secondary == -1)
+        #expect(b.fastTransition && b.bssTransition && b.neighborReports)
+        #expect(BeaconInfo(elements: [11, 200, 1]) == BeaconInfo() && BeaconInfo(elements: [11]) == BeaconInfo())
+    }
+
+    @Test func channelBlocks() {
+        #expect(ChannelPlan.members(44, band: "5 GHz", width: 80) == [36, 40, 44, 48])
+        #expect(ChannelPlan.members(144, band: "5 GHz", width: 80) == [132, 136, 140, 144])
+        #expect(ChannelPlan.members(157, band: "5 GHz", width: 40) == [157, 161])
+        #expect(ChannelPlan.members(165, band: "6 GHz", width: 160).count == 8)
+        #expect(ChannelPlan.span(6, band: "2.4 GHz", width: 20) == 4...8)
+        #expect(ChannelPlan.members(99, band: "5 GHz", width: 80) == [99])
+    }
+
+    @Test func channelComparison() {
+        let own = net(0, "Home", "02:00:00:00:10:01", -45, 44), guest = net(1, "Guest", "06:00:00:00:10:02", -45, 44)
+        let l = ChannelAnalysis.loads([own, guest, net(2, "Other", "0a:11:22:33:44:55", -50, 36), net(3, "Far", "0a:11:22:33:55:66", -85, 149)], band: "5 GHz", width: 80, current: link())
+        let c = l.first { $0.isCurrent }!
+        #expect(c.members.first == 36 && c.radios == 1 && c.strongest == -50)   // own guest network is not a competitor
+        #expect(ChannelAnalysis.quieter(l)?.members.first == 149)
+        #expect(ChannelAnalysis.quieter(ChannelAnalysis.loads([own, guest], band: "5 GHz", width: 80, current: link())) == nil)
+        // Measured airtime overrules signal counts, and a tidy scan has one row per network.
+        var busy = own, other = net(3, "Far", "0a:11:22:33:55:66", -85, 149)
+        let rival = net(2, "Other", "0a:11:22:33:44:55", -50, 36)
+        func pick(_ here: Double, _ there: Double) -> Int? {
+            busy.beacon.utilization = here; other.beacon.utilization = there
+            return ChannelAnalysis.quieter(ChannelAnalysis.loads([busy, rival, other], band: "5 GHz", width: 80, current: link()))?.id
+        }
+        #expect(pick(8, 19) == nil && pick(60, 70) == nil && pick(60, 10) == 149)
+        var narrow = own; narrow.width = "20 MHz"
+        let t = ChannelAnalysis.tidy([narrow, guest, guest], link: link())
+        #expect(t.count == 2 && t[0].width == "80 MHz")
+    }
+
+    @Test func diagnosis() {
+        let slow = ProbeStats((0..<20).map { Sample(t: Double($0), v: $0 % 4 == 0 ? 120 : 5) }[...])
+        func run(_ l: WiFiSnapshot, _ n: [ScannedNetwork], _ g: ProbeStats) -> [String: WiFiFinding] {
+            Dictionary(uniqueKeysWithValues: WiFiDiagnosis.run(.init(link: l, networks: n, gateway: g, rates: Array(repeating: 1200, count: 20) + [286], roams: 0, lowSignal: -70)).map { ($0.title, $0) })
+        }
+        let own = net(0, "Home", "02:00:00:00:10:01", -45, 44)
+        let a = run(link(), [own], slow)
+        #expect(a["Signal"]?.state == .ok && a["Delay to router"]?.state == .degraded && a["Transmit rate"]?.state == .ok)
+        #expect(a["Delay to router"]!.detail.contains("does not explain"))
+        let b = run(link(-78), [own, net(1, "Home", "02:00:00:00:20:01", -50, 149)], ProbeStats([]))
+        #expect(b["Signal"]?.state == .degraded && b["Access point choice"]?.state == .degraded && b["Delay to router"] == nil)
+        // Airtime is shared by every name on one access point; a client count is not.
+        var guest = net(2, "Guest", "06:00:00:00:10:02", -45, 44); guest.beacon.utilization = 5; guest.beacon.clients = 0
+        let c = run(link(), [own, guest], slow)["Airtime in use"]
+        #expect(c?.value == "5%" && c?.detail.contains("client") == false)
+        #expect(Redactor.redact("abc Home", secrets: ["", "Home"]).hasPrefix("abc "))
+        var off = link(); off.associated = false
+        #expect(run(off, [], slow).count == 1)
+    }
+}
