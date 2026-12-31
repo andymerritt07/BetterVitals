@@ -62,13 +62,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum Screen: String, CaseIterable, Identifiable {
-    case live, wifi, vpn, interfaces, traffic, dns, cpu, memory, disk, processes, events, tools, settings
+    case live, wifi, vpn, interfaces, traffic, dns, system, cpu, memory, disk, processes, events, tools, settings
     var id: String { rawValue }
     var title: String {
         switch self {
         case .live: "Live"; case .wifi: "Wi-Fi"; case .vpn: "GlobalProtect"; case .interfaces: "Interfaces"; case .traffic: "Traffic"
         case .dns: "DNS & Routing"; case .cpu: "CPU"; case .memory: "Memory"; case .disk: "Disk"; case .processes: "Processes"
-        case .events: "Events"; case .tools: "Tools"; case .settings: "Settings"
+        case .system: "System Info"; case .events: "Events"; case .tools: "Tools"; case .settings: "Settings"
         }
     }
     var symbol: String {
@@ -76,11 +76,11 @@ enum Screen: String, CaseIterable, Identifiable {
         case .live: "waveform.path.ecg"; case .wifi: "wifi"; case .vpn: "checkmark.shield"; case .interfaces: "cable.connector"
         case .traffic: "arrow.up.arrow.down"; case .dns: "arrow.triangle.branch"; case .cpu: "cpu"; case .memory: "memorychip"
         case .disk: "internaldrive"; case .processes: "list.bullet.rectangle"; case .events: "calendar.day.timeline.left"
-        case .tools: "wrench.and.screwdriver"; case .settings: "gearshape"
+        case .system: "desktopcomputer"; case .tools: "wrench.and.screwdriver"; case .settings: "gearshape"
         }
     }
     static let groups: [(String, [Screen])] = [
-        ("", [.live]), ("Network", [.wifi, .vpn, .interfaces, .traffic, .dns]), ("System", [.cpu, .memory, .disk, .processes]),
+        ("", [.live]), ("Network", [.wifi, .vpn, .interfaces, .traffic, .dns]), ("System", [.system, .cpu, .memory, .disk, .processes]),
         ("Investigate", [.events, .tools]), ("", [.settings]),
     ]
 }
@@ -151,7 +151,7 @@ struct RootView: View {
         case .interfaces: InterfacesScreen(scope: nav.scope); case .traffic: TrafficScreen(scope: nav.scope); case .dns: DNSScreen(scope: nav.scope)
         case .cpu: CPUScreen(scope: nav.scope); case .memory: MemoryScreen(scope: nav.scope); case .disk: DiskScreen(scope: nav.scope)
         case .processes: ProcessesScreen(); case .events: EventsScreen(scope: nav.scope); case .tools: ToolsScreen(session: nav.tools)
-        case .settings: SettingsScreen()
+        case .system: SystemInfoScreen(); case .settings: SettingsScreen()
         }
     }
 }

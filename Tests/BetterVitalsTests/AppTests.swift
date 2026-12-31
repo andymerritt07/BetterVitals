@@ -32,6 +32,8 @@ import Testing
         ("http", ["url": "https://www.apple.com", "head": "1"], "first byte"), ("tls", ["host": "www.apple.com"], "BEGIN CERTIFICATE"),
         ("netstat", ["listen": "1"], "LISTEN"), ("arp", [:], "at "), ("ndp", [:], "Neighbor"), ("ifconfig", ["iface": "lo0"], "127.0.0.1"),
         ("dhcp", [:], "yiaddr"), ("vmstat", [:], "Mach Virtual Memory"), ("iostat", [:], "disk0"),
+        ("order", [:], "Device:"), ("proxy", [:], "dictionary"), ("lsof", [:], "LISTEN"), ("log", ["minutes": "1"], "Timestamp"),
+        ("sample", ["pid": "\(ProcessInfo.processInfo.processIdentifier)", "seconds": "1"], "Call graph"), ("assertions", [:], "Assertion status"), ("diskinfo", [:], "APFS"), ("apfs", [:], "Container"),
         ("capture", ["iface": "lo0", "count": "2", "filter": "icmp"], "ICMP echo"),
     ] as [(String, [String: String], String)])
     func runs(_ id: String, _ v: [String: String], _ expected: String) async throws {
@@ -76,6 +78,9 @@ import Testing
         #expect(Set(open.keys) == ["report.md", "events.csv", "metrics.csv", "routes.csv", "resolvers.csv"])
         #expect(open["metrics.csv"]!.contains("cpu.total") && open["report.md"]!.contains("## Wi-Fi"))
         let all = closed.values.joined()
+        #expect(open["report.md"]!.contains("## Health checks") && open["report.md"]!.contains("## Hardware"))
+        #expect(!closed["report.md"]!.contains("## Bluetooth"))
+        for r in m.systemInfo.flatMap(\.rows) where r.isPrivate && r.value.count > 5 { #expect(!open["report.md"]!.contains(r.value), "\(r.label) was exported") }
         for secret in [m.vpn.portal, m.vpn.assignedIP, m.primary.router, NSUserName()].compactMap({ $0 }) + m.vpn.dnsServers + m.vpn.searchDomains {
             #expect(!all.localizedCaseInsensitiveContains(secret), "a private value survived redaction")
         }

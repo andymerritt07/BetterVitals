@@ -1,10 +1,10 @@
 # BetterVitals
 
-A native macOS monitor for Wi-Fi, GlobalProtect, network paths, CPU, memory and disk, with a shared event timeline and built-in troubleshooting tools. Requires macOS 15 or later.
+A native macOS monitor for Wi-Fi, GlobalProtect, network interfaces, CPU, memory and disk, with system information, health checks, a shared event timeline and built-in troubleshooting tools. Requires macOS 15 or later.
 
 ## Install
 
-1. Download `BetterVitals-1.1.dmg` from the [latest release](https://github.com/andymerritt07/BetterVitals/releases/latest).
+1. Download `BetterVitals-1.2.dmg` from the [latest release](https://github.com/andymerritt07/BetterVitals/releases/latest).
 2. Open it and drag BetterVitals to Applications.
 3. Open BetterVitals. The app is not notarized by Apple, so macOS blocks it the first time. Go to System Settings > Privacy & Security, scroll down, and click **Open Anyway**.
 
@@ -46,9 +46,9 @@ BetterVitals never asks for an administrator password and never changes VPN or n
 
 Everything stays in `~/Library/Application Support/BetterVitals/`. By default it keeps full-resolution samples for 3 days, and one-minute averages and events for 90. That comes to an estimated 240 MB when full. Retention, intervals and probe targets are in Settings.
 
-Outbound traffic is limited to the probe targets (your gateway, 1.1.1.1 and the first VPN resolver by default), DNS probes for apple.com, and tools you run.
+Outbound traffic is limited to the probe targets (your gateway, 1.1.1.1 and the first VPN resolver by default), DNS probes for apple.com, and tests and tools you run.
 
-Exported reports can be redacted. Redaction masks addresses, MACs, network names, VPN hosts and domains, and your user name. Check a report before sharing it.
+Exported reports can be redacted. Serial numbers, hardware IDs and the computer name are never exported. Redaction also leaves out attached and nearby devices, and masks addresses, MACs, network names, VPN hosts and domains, and your user name. Check a report before sharing it.
 
 ## Layout
 

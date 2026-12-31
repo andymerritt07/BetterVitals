@@ -124,7 +124,7 @@ public enum ChannelAnalysis {
     }
 }
 
-public struct WiFiFinding: Sendable, Identifiable, Equatable {
+public struct Finding: Sendable, Identifiable, Equatable {
     public var id: String { title }
     public var title: String, value: String, state: LaneState, detail: String
 }
@@ -137,10 +137,10 @@ public enum WiFiDiagnosis {
         }
     }
 
-    public static func run(_ i: Input) -> [WiFiFinding] {
+    public static func run(_ i: Input) -> [Finding] {
         let w = i.link
         guard w.associated else { return [.init(title: "Connection", value: "Not connected", state: .failed, detail: "Join a Wi-Fi network to run the checks.")] }
-        var out: [WiFiFinding] = []
+        var out: [Finding] = []
         func add(_ t: String, _ v: String, _ s: LaneState, _ d: String) { out.append(.init(title: t, value: v, state: s, detail: d)) }
 
         let r = Double(w.rssi)

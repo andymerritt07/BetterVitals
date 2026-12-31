@@ -98,8 +98,26 @@ enum Toolbox {
         .init(id: "ndp", name: "NDP table", group: "This Mac", summary: "IPv6 neighbours", path: "/usr/sbin/ndp") { _ in ["-a", "-n"] },
         .init(id: "ifconfig", name: "ifconfig", group: "This Mac", summary: "Raw interface state", path: "/sbin/ifconfig", fields: [.init(id: "iface", label: "Interface", kind: .text("All"))]) { v in (v["iface"] ?? "").isEmpty ? ["-a"] : [try host(v, "iface")] },
         .init(id: "dhcp", name: "DHCP lease", group: "This Mac", summary: "Options from the DHCP server", path: "/usr/sbin/ipconfig", fields: [.init(id: "iface", label: "Interface", kind: .text("en0"), initial: "en0")]) { v in ["getpacket", try host(v, "iface")] },
-        .init(id: "vmstat", name: "vm_stat", group: "This Mac", summary: "Virtual memory counters", path: "/usr/bin/vm_stat") { _ in ["-c", "10", "1"] },
-        .init(id: "iostat", name: "iostat", group: "This Mac", summary: "Disk and CPU activity", path: "/usr/sbin/iostat") { _ in ["-d", "-C", "-w", "1", "-c", "10"] },
+        .init(id: "order", name: "Service order", group: "This Mac", summary: "Which interface macOS prefers", path: "/usr/sbin/networksetup") { _ in ["-listnetworkserviceorder"] },
+        .init(id: "proxy", name: "Proxy settings", group: "This Mac", summary: "Proxies in effect", path: "/usr/sbin/scutil") { _ in ["--proxy"] },
+        .init(id: "lsof", name: "Listening apps", group: "This Mac", summary: "Which of your processes accept connections", path: "/usr/sbin/lsof",
+              note: "Shows your own processes. macOS hides those of other users.") { _ in ["-nP", "-iTCP", "-sTCP:LISTEN"] },
+        .init(id: "log", name: "System log", group: "System", summary: "Recent log messages", path: "/usr/bin/log", fields: [
+            .init(id: "minutes", label: "Minutes back", kind: .text("5"), initial: "5"), .init(id: "process", label: "Process (optional)", kind: .text("WindowServer")), .init(id: "all", label: "Include routine messages", kind: .toggle),
+        ], note: "Errors and faults only unless routine messages are included. Many logged errors are harmless.") { v in
+            let p = (v["process"] ?? "").trimmingCharacters(in: .whitespaces)
+            guard p.wholeMatch(of: /[A-Za-z0-9 ._()-]*/) != nil else { throw ToolError("Enter a plain process name.") }
+            let rules = (on(v, "all") ? [] : ["messageType >= error"]) + (p.isEmpty ? [] : ["process == \"\(p)\""])
+            guard !rules.isEmpty else { throw ToolError("Enter a process name to include routine messages.") }
+            return ["show", "--style", "compact", "--last", "\(try number(v, "minutes", 1...120, "Minutes"))m", "--predicate", rules.joined(separator: " AND ")]
+        },
+        .init(id: "sample", name: "Sample a process", group: "System", summary: "What a busy or stuck process is doing", path: "/usr/bin/sample", fields: [.init(id: "pid", label: "PID", kind: .text("From the Processes screen"), wide: true), .init(id: "seconds", label: "Seconds", kind: .choice(["1", "3", "5"]), initial: "3")],
+              note: "Works for your own processes.") { v in [try number(v, "pid", 1...999_999, "PID"), v["seconds"] ?? "3", "-file", "/dev/stdout"] },
+        .init(id: "assertions", name: "Sleep blockers", group: "System", summary: "What keeps the Mac or display awake", path: "/usr/bin/pmset") { _ in ["-g", "assertions"] },
+        .init(id: "diskinfo", name: "Startup disk", group: "System", summary: "Volume details", path: "/usr/sbin/diskutil") { _ in ["info", "/"] },
+        .init(id: "apfs", name: "APFS layout", group: "System", summary: "Containers, volumes and space", path: "/usr/sbin/diskutil") { _ in ["apfs", "list"] },
+        .init(id: "vmstat", name: "vm_stat", group: "System", summary: "Virtual memory counters", path: "/usr/bin/vm_stat") { _ in ["-c", "10", "1"] },
+        .init(id: "iostat", name: "iostat", group: "System", summary: "Disk and CPU activity", path: "/usr/sbin/iostat") { _ in ["-d", "-C", "-w", "1", "-c", "10"] },
 
         .init(id: "capture", name: "Packet capture", group: "Capture", summary: "tcpdump on one interface", path: "/usr/sbin/tcpdump", fields: [
             .init(id: "iface", label: "Interface", kind: .text("en0"), initial: "en0"), .init(id: "count", label: "Packets", kind: .text("100"), initial: "100"),
@@ -111,7 +129,7 @@ enum Toolbox {
             return ["-i", try host(v, "iface"), "-n", "-l", "-c", try number(v, "count", 1...1_000_000, "Packets")] + (v["file"].map { ["-w", $0] } ?? []) + f
         },
     ]
-    static let groups = ["Reachability", "DNS", "Services", "This Mac", "Capture"]
+    static let groups = ["Reachability", "DNS", "Services", "This Mac", "System", "Capture"]
 }
 
 /// One running tool with streamed output. Kept in the navigator so output survives switching screens.

@@ -161,6 +161,7 @@ struct InterfacesScreen: View {
     @Environment(Monitor.self) private var monitor
     @State private var selection: String?
     @State private var showIdle = false
+    @AppStorage("interfaces.tab") private var tab = 0
 
     var body: some View {
         let m = monitor
@@ -182,18 +183,42 @@ struct InterfacesScreen: View {
                         TableColumn("Errors") { i in Text("\(i.counters.rxErrors + i.counters.txErrors)").foregroundStyle(i.counters.rxErrors + i.counters.txErrors > 0 ? Theme.warn : Theme.text2) }.width(56)
                     }.dataTable()
                     if let cur {
-                        Block("Throughput", note: cur.name) { TimeChart(series: m.trafficSeries(cur.name), scope: scope, minimumTop: 1e4, height: 130, format: Fmt.bps) }
-                            .padding(.horizontal, 20).padding(.bottom, 14)
+                        Divider().overlay(Theme.line)
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 10) {
+                                Picker("", selection: $tab) { Text("Troubleshoot").tag(0); Text("Throughput").tag(1) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                                Text("\(cur.displayName) (\(cur.name))").font(Theme.small).foregroundStyle(Theme.text3)
+                                Spacer()
+                                if tab == 0 {
+                                    if let c = m.interfaceChecks[cur.name] { Text("Tested \(Fmt.stamp(c.date))").font(Theme.small).foregroundStyle(Theme.text3) }
+                                    Button(m.checking == cur.name ? "Testing…" : "Run tests") { Task { await m.checkInterface(cur) } }.disabled(m.checking != nil || !cur.isActive || cur.ipv4.isEmpty)
+                                }
+                            }.controlSize(.small).frame(height: 40)
+                            if tab == 1 { TimeChart(series: m.trafficSeries(cur.name), scope: scope, minimumTop: 1e4, height: 150, format: Fmt.bps) }
+                            else {
+                                ScrollView {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        FindingList(findings: m.interfaceFindings(cur))
+                                        if m.interfaceChecks[cur.name] == nil, cur.isActive, !cur.ipv4.isEmpty { Note(text: "Run tests to ping the router and 1.1.1.1, try full-size packets and DHCP's DNS servers, and load Apple's sign-in test page, all through \(cur.name).").padding(.vertical, 10) }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 20).padding(.bottom, 10).frame(height: tab == 1 ? 210 : 340, alignment: .top)
                     }
                 }
                 if let cur { detail(cur) }
             }
         }
         .loadsHistory(cur.map { m.trafficSeries($0.name).map(\.key) } ?? [], scope)
+        .task(id: cur?.name) {
+            guard let n = cur?.name else { return }
+            while !Task.isCancelled { await m.refreshDetail(n); try? await Task.sleep(for: .seconds(10)) }
+        }
     }
 
     private func detail(_ i: InterfaceInfo) -> some View {
-        let c = i.counters, r = monitor.rates[i.name]
+        let c = i.counters, r = monitor.rates[i.name], d = monitor.interfaceDetails[i.name]
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(i.displayName) (\(i.name))").font(Theme.section).padding(.vertical, 12)
@@ -202,8 +227,37 @@ struct InterfacesScreen: View {
                 KV("Link speed", i.kind == .wifi ? .unavailable("Wi-Fi has no fixed link speed. See the transmit rate on the Wi-Fi screen.") : i.linkSpeed > 0 ? .value(Fmt.bps(Double(i.linkSpeed)), at: .distantFuture) : .unavailable("The driver reports no link speed"))
                 Divider().overlay(Theme.line).padding(.vertical, 8)
                 Text("Addresses").font(Theme.section).padding(.bottom, 4)
-                if i.ipv4.isEmpty && i.ipv6.isEmpty { Text("None").font(Theme.body).foregroundStyle(Theme.text3) }
-                ForEach(i.ipv4 + i.ipv6, id: \.self) { Text($0).font(Theme.smallNum).textSelection(.enabled).padding(.vertical, 1.5) }
+                if let d {
+                    if d.addresses.isEmpty { Text("None").font(Theme.body).foregroundStyle(Theme.text3) }
+                    ForEach(d.addresses) { a in
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("\(a.address)/\(a.prefix)").textSelection(.enabled)
+                            if !a.tags.isEmpty { Text(a.tags.joined(separator: ", ")).foregroundStyle(Theme.text3) }
+                        }.font(Theme.smallNum).padding(.vertical, 1.5)
+                    }
+                    if let b = d.broadcast { KV("Broadcast", b) }
+                    if d.method != nil || d.router != nil {
+                        Divider().overlay(Theme.line).padding(.vertical, 8)
+                        Text("Configuration").font(Theme.section).padding(.bottom, 4)
+                        KV("Assigned by", d.method); KV("Router", d.router)
+                        if let s = d.dhcpServer { KV("DHCP server", s) }
+                        if let l = d.leaseStart { KV("Lease started", Fmt.stamp(l)) }
+                        if let l = d.leaseEnd { KV("Lease ends", Fmt.dayClock.string(from: l)) }
+                        if !d.dhcpDNS.isEmpty { KV("DNS from DHCP", d.dhcpDNS.joined(separator: ", ")) }
+                        if let x = d.domain { KV("Domain", x) }
+                    }
+                    Divider().overlay(Theme.line).padding(.vertical, 8)
+                    Text("Link").font(Theme.section).padding(.bottom, 4)
+                    if let x = d.status { KV("Status", x) }
+                    if let x = d.media { KV("Media", x) }
+                    if let x = d.quality { KV("Link quality", x) }
+                    if let x = d.downlink { KV("Estimated down", x) }
+                    if let x = d.uplink { KV("Estimated up", x) }
+                    if let x = d.maxMTU { KV("Largest MTU", "\(x)") }
+                    if let p = d.priority { KV("Service order", "\(p) of \(d.services)") }
+                    Text(d.flags.joined(separator: " ")).font(Theme.smallNum).foregroundStyle(Theme.text3).padding(.top, 4).help("Interface flags")
+                    if !d.offloads.isEmpty { Text(d.offloads.joined(separator: " ")).font(Theme.smallNum).foregroundStyle(Theme.text3).padding(.top, 2).help("Hardware offload options") }
+                } else { Text("Reading…").font(Theme.body).foregroundStyle(Theme.text3) }
                 Divider().overlay(Theme.line).padding(.vertical, 8)
                 Text("Counters since boot").font(Theme.section).padding(.bottom, 4)
                 KV("Bytes in", Fmt.bytes(c.rxBytes)); KV("Bytes out", Fmt.bytes(c.txBytes))

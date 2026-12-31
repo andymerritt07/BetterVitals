@@ -43,6 +43,13 @@ struct LookupRecord: Identifiable { let id: Int; let date: Date; let result: DNS
     private(set) var eventRevision = 0
     private(set) var networks: [ScannedNetwork] = []
     private(set) var scanDate: Date?
+    private(set) var interfaceDetails: [String: InterfaceDetail] = [:]
+    private(set) var interfaceChecks: [String: (results: InterfaceChecks.Results, date: Date)] = [:]
+    private(set) var checking: String?
+    private(set) var systemInfo: [InfoSection] = []
+    private(set) var healthFacts = HealthFacts()
+    private(set) var systemInfoDate: Date?
+    private(set) var isLoadingSystem = false
     @ObservationIgnored private var rescan = false
     private(set) var scanError: String?
     private(set) var isScanning = false
@@ -385,11 +392,44 @@ struct LookupRecord: Identifiable { let id: Int; let date: Date; let result: DNS
         emit(.wifi, .wifiRoam, .info, "BSSID change", "Addresses hidden without Location permission", interface: w.interface, source: "CoreWLAN")
     }
 
+    // MARK: On-demand detail
+
+    func refreshDetail(_ name: String) async {
+        let d = await InterfaceDetail.read(name)
+        if !Task.isCancelled, interfaceDetails[name] != d { interfaceDetails[name] = d }
+    }
+
+    func checkInterface(_ i: InterfaceInfo) async {
+        guard checking == nil else { return }
+        checking = i.name
+        defer { checking = nil }
+        let d = await InterfaceDetail.read(i.name)
+        interfaceDetails[i.name] = d
+        interfaceChecks[i.name] = (await InterfaceChecks.probe(i, d), .now)
+    }
+
+    func interfaceFindings(_ i: InterfaceInfo) -> [Finding] {
+        guard let d = interfaceDetails[i.name] else { return [] }
+        return InterfaceChecks.evaluate(i, d, interfaceChecks[i.name]?.results, isPrimary: i.name == primary.interface)
+    }
+
+    func loadSystemInfo() async {
+        guard !isLoadingSystem else { return }
+        isLoadingSystem = true
+        defer { isLoadingSystem = false }
+        (systemInfo, healthFacts) = await SystemInfo.load()
+        systemInfoDate = .now
+    }
+
+    var healthFindings: [Finding] {
+        SystemHealth.run(healthFacts, snapshot: system, startup: volumes.first { $0.path == "/" }, lowDisk: prefs.diskLowGB, uptime: Machine.bootTime.map { Date.now.timeIntervalSince($0) })
+    }
+
     func requestLocation() { location.request() }
     /// Asks once, the first time a screen needs network names. macOS remembers the answer.
     func requestLocationIfUndecided() { if locationStatus == .notDetermined { location.request() } }
 
-    var wifiFindings: [WiFiFinding] {
+    var wifiFindings: [Finding] {
         guard let w = wifi.value else { return [] }
         let gateway = prefs.targets.first { $0.role == .gateway && $0.enabled }.map { stats($0, window: 900) } ?? ProbeStats([])
         return WiFiDiagnosis.run(.init(link: w, networks: networks, gateway: gateway, rates: buffer("wifi.tx").window(clock - 900, clock).filter { !$0.isLost }.map(\.v),

@@ -79,6 +79,14 @@ enum Report {
             t += m.networks.map { "| \(($0.ssid ?? "—").replacingOccurrences(of: "|", with: "\\|")) | \($0.bssid ?? "—") | \($0.rssi) dBm | \($0.channel) | \($0.band) | \($0.width) | \($0.phy) | \($0.security) |" }.joined(separator: "\n") + "\n"
         }
         section("GlobalProtect", [("Client", v.clientVersion ?? "Not installed"), ("Connected", v.connected ? "Yes" : "No"), ("Portal", v.portal), ("Gateway", m.session.gateway), ("Tunnel", v.tunnelInterface), ("Assigned IP", v.assignedIP), ("Connected at", m.session.connectedAt.map(iso)), ("DNS", v.dnsServers.joined(separator: ", "))])
+        if m.systemInfoDate == nil { await m.loadSystemInfo() }
+        section("Health checks", m.healthFindings.map { ($0.title, "\($0.state.title): \($0.value). \($0.detail)") })
+        if let i = m.interfaces.first(where: { $0.name == m.primary.interface }) {
+            await m.refreshDetail(i.name)
+            section("Interface \(i.name)", m.interfaceFindings(i).map { ($0.title, "\($0.state.title): \($0.value). \($0.detail)") })
+        }
+        // Private rows never leave the app. Device names such as "Sam's iPhone" are left out of redacted reports.
+        for s in m.systemInfo where !(redact && s.namesDevices) { section(s.title, s.rows.filter { !$0.isPrivate }.map { (String(repeating: "– ", count: $0.indent) + $0.label, $0.value) }) }
         section("Connectivity", m.prefs.targets.filter(\.enabled).map { x in
             let s = m.stats(x, window: min(3600, hours * 3600))
             return ("\(x.name) \(m.targets[x.id]?.address ?? "")", s.sent == 0 ? m.targets[x.id]?.idle : "average \(s.average.map(Fmt.ms) ?? "—"), p95 \(s.p95.map(Fmt.ms) ?? "—"), jitter \(s.jitter.map(Fmt.ms) ?? "—"), loss \(String(format: "%.2f", s.lossPercent ?? 0))% of \(s.sent) (up to the last hour)")

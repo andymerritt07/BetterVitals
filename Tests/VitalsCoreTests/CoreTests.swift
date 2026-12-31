@@ -289,7 +289,7 @@ private func tempStore() throws -> Store {
 
     @Test func diagnosis() {
         let slow = ProbeStats((0..<20).map { Sample(t: Double($0), v: $0 % 4 == 0 ? 120 : 5) }[...])
-        func run(_ l: WiFiSnapshot, _ n: [ScannedNetwork], _ g: ProbeStats) -> [String: WiFiFinding] {
+        func run(_ l: WiFiSnapshot, _ n: [ScannedNetwork], _ g: ProbeStats) -> [String: Finding] {
             Dictionary(uniqueKeysWithValues: WiFiDiagnosis.run(.init(link: l, networks: n, gateway: g, rates: Array(repeating: 1200, count: 20) + [286], roams: 0, lowSignal: -70)).map { ($0.title, $0) })
         }
         let own = net(0, "Home", "02:00:00:00:10:01", -45, 44)
@@ -305,5 +305,67 @@ private func tempStore() throws -> Store {
         #expect(Redactor.redact("abc Home", secrets: ["", "Home"]).hasPrefix("abc "))
         var off = link(); off.associated = false
         #expect(run(off, [], slow).count == 1)
+    }
+}
+
+@Suite struct InterfaceAndSystem {
+    private let text = """
+    en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500 index 12
+    \toptions=6460<TSO4,TSO6>
+    \tinet6 fe80::1%en0 prefixlen 64 secured scopeid 0xc
+    \tinet6 2001:db8::5 prefixlen 64 deprecated autoconf temporary
+    \tinet 192.0.2.9 netmask 0xffffff00 broadcast 192.0.2.255
+    \tmedia: autoselect (1000baseT <full-duplex>)
+    \tstatus: active
+    \tuplink rate: 223.50 Mbps [eff] / 304.20 Mbps
+    \tlink quality: 100 (good)
+    """
+    private func iface(_ ip: [String] = ["192.0.2.9"]) -> InterfaceInfo { var i = InterfaceInfo(name: "en9", displayName: "Test", kind: .ethernet); i.isUp = true; i.isRunning = true; i.mtu = 1500; i.ipv4 = ip; return i }
+
+    @Test func parsesDetail() {
+        var d = InterfaceDetail(ifconfig: text)
+        d.add(summary: "ConfigMethod : DHCP\nLeaseExpirationTime : 01/02/2027 02:16:51\nRouter : 192.0.2.1\nRouterARPVerified : TRUE\nserver_identifier (ip): 192.0.2.1\ndomain_name_server (ip_mult): {192.0.2.53, 192.0.2.54}")
+        #expect(d.addresses.count == 3 && d.addresses[2].prefix == 24 && d.addresses[0].tags == ["link-local"] && d.addresses[1].tags == ["deprecated", "temporary"])
+        #expect(d.media == "autoselect (1000baseT <full-duplex>)" && d.uplink == "304.20 Mbps" && d.broadcast == "192.0.2.255" && d.flags.contains("RUNNING"))
+        #expect(InterfaceDetail.serviceOrder("(1) Dock\n(Hardware Port: Dock, Device: en5)\n\n(*) Bridge\n(Hardware Port: Bridge, Device: bridge0)\n\n(2) Wi-Fi\n(Hardware Port: Wi-Fi, Device: en0)\n") == ["en5", "en0"])
+        #expect(d.router == "192.0.2.1" && d.routerVerified == true && d.dhcpDNS.count == 2 && d.leaseEnd != nil)
+    }
+
+    @Test func diagnosesInterface() {
+        func state(_ i: InterfaceInfo, _ d: InterfaceDetail, _ r: InterfaceChecks.Results?) -> [String: LaneState] { Dictionary(uniqueKeysWithValues: InterfaceChecks.evaluate(i, d, r, isPrimary: true).map { ($0.title, $0.state) }) }
+        var d = InterfaceDetail(ifconfig: text); d.router = "192.0.2.1"
+        let good = PingResult("5 packets transmitted, 5 packets received, 0.0% packet loss\nround-trip min/avg/max/stddev = 1.0/2.0/3.0/0.1 ms")!, none = PingResult("5 packets transmitted, 0 packets received, 100.0% packet loss")!
+        #expect(good.average == 2 && none.average == nil)
+        var r = InterfaceChecks.Results(); r.router = good; r.internet = good; r.fullSize = none; r.openWeb = false
+        let a = state(iface(), d, r)
+        #expect(a["Router"] == .ok && a["Internet"] == .ok && a["Full-size packets"] == .degraded && a["Web access"] == .degraded)
+        r.router = none; r.internet = none
+        #expect(state(iface(), d, r)["Router"] == .failed)
+        d.routerVerified = true
+        #expect(state(iface(), d, r)["Router"] == .degraded)
+        #expect(state(iface(["169.254.3.4"]), InterfaceDetail(ifconfig: "en9: flags=1<UP>\n\tinet 169.254.3.4 netmask 0xffff0000"), nil)["Address"] == .failed)
+        #expect(state(iface(), InterfaceDetail(ifconfig: "en9: flags=1<UP>\n\tstatus: inactive"), nil) == ["Link": .inactive])
+    }
+
+    @Test func health() {
+        var f = HealthFacts(); f.smart = "Failing"; f.panics = 1; f.fileVault = false; f.crashes = ["A": 6]; f.batteryHealth = "Good"
+        let s = Dictionary(uniqueKeysWithValues: SystemHealth.run(f, snapshot: nil, startup: nil, lowDisk: 20, uptime: 40 * 86400).map { ($0.title, $0.state) })
+        #expect(s["Drive health"] == .failed && s["System crashes, 7 days"] == .failed && s["Disk encryption"] == .degraded && s["App crashes, 7 days"] == .degraded && s["Battery"] == .ok && s["Time since restart"] == .degraded)
+        #expect(SystemInfo.words("spdisplays_no_devices") == "No devices" && SystemInfo.words("Apple M5") == "Apple M5")
+    }
+
+    @Test func liveSystemInfo() async {
+        let (s, f) = await SystemInfo.load()
+        #expect(Set(["Hardware", "macOS", "Memory", "Storage", "Security"]).isSubset(of: Set(s.map(\.title))))
+        #expect(f.sip != nil && f.fileVault != nil && f.smart != nil)
+        let exposed = s.flatMap(\.rows).filter { ($0.label.contains("erial") || $0.label.contains("UUID")) && !$0.isPrivate }
+        #expect(exposed.isEmpty)
+    }
+
+    @Test func liveInterfaceProbe() async throws {
+        guard let i = Interfaces.all().first(where: { $0.kind == .wifi && $0.isActive }) else { return }
+        let d = await InterfaceDetail.read(i.name), r = await InterfaceChecks.probe(i, d)
+        #expect(Set(d.addresses.filter { !$0.isIPv6 }.map(\.address)) == Set(i.ipv4) && d.router != nil && d.priority != nil)
+        #expect(r.router != nil && r.internet?.sent == 5 && r.fullSize != nil)
     }
 }

@@ -80,18 +80,7 @@ struct WiFiScreen: View {
     private var findings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(monitor.wifiFindings) { f in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Dot(color: f.state == .noData ? Theme.text3 : f.state.color)
-                        Text(f.title).frame(width: 128, alignment: .leading)
-                        Text(f.value).frame(width: 176, alignment: .leading).foregroundStyle(f.state == .degraded || f.state == .failed ? f.state.color : Theme.text)
-                        Text(f.detail).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .font(Theme.num).padding(.vertical, 6)
-                    .accessibilityElement(children: .combine).accessibilityValue(f.state.title)
-                    Divider().overlay(Theme.line)
-                }
+                FindingList(findings: monitor.wifiFindings)
                 Note(text: "Values are measured. Causes are inferred from them. Delay and rate cover the last 15 minutes.").padding(.vertical, 10)
                 Button("Open Apple Wireless Diagnostics") { NSWorkspace.shared.open(URL(filePath: "/System/Library/CoreServices/Applications/Wireless Diagnostics.app")) }.controlSize(.small).padding(.bottom, 14)
             }
