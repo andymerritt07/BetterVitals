@@ -2,13 +2,23 @@
 
 A native macOS monitor for Wi-Fi, GlobalProtect, network paths, CPU, memory and disk, with a shared event timeline and built-in troubleshooting tools. Requires macOS 15 or later.
 
-## Build and run
+## Install
+
+1. Download `BetterVitals-1.0.dmg` from the [latest release](https://github.com/andymerritt07/BetterVitals/releases/latest).
+2. Open it and drag BetterVitals to Applications.
+3. Open BetterVitals. The app is not notarized by Apple, so macOS blocks it the first time. Go to System Settings > Privacy & Security, scroll down, and click **Open Anyway**.
+
+It runs on Apple silicon and Intel Macs. Managed Macs may not allow step 3.
+
+## Build from source
 
 ```bash
 scripts/build-app.sh
 ```
 
 This writes `build/BetterVitals.app`. The build is signed ad hoc, so macOS may ask for permissions again after a rebuild. Set `SIGN_ID` to a signing identity to avoid that.
+
+`scripts/package.sh` builds the disk image for a release.
 
 Run the tests with `swift test`. Several of them use the live network and take about 40 seconds.
 
